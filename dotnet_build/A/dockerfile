@@ -1,0 +1,92 @@
+# =====================================================================
+# Stage 1: restore
+# work image = SDK image: Linux + dotnet CLI + MSBuild + compiler
+# copy files needed by the restore (.csproj)
+# this stage reruns only if copied files are updated
+# /src at the end of this stage:
+#   /src
+#   ├── A.csproj
+#   └── obj/
+#       ├── A.csproj.nuget.dgspec.json      ← restore input: projects and frameworks to resolve
+#       ├── A.csproj.nuget.g.props          ← generated MSBuild imports from packages (before the project)
+#       ├── A.csproj.nuget.g.targets        ← generated MSBuild imports from packages (after the project)
+#       ├── project.assets.json             ← restore result: resolved dependencies, read by build
+#       └── project.nuget.cache             ← lets the next restore skip work if nothing changed
+# =====================================================================
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS restore
+WORKDIR /src
+COPY A.csproj ./
+# COPY global.json NuGet.config Directory.Build.props Directory.Packages.props ./
+# COPY A.csproj packages.lock.json ./
+RUN dotnet restore A.csproj
+
+
+
+# =====================================================================
+# Stage 2: build 
+# work image = restore
+# copy remaining files needed by the build (.cs, .cshtml, .resx .json ...etc)
+# /src at the end of this stage:
+#   /src
+#   ├── A.csproj
+#   ├── Program.cs.cs                       ← copied by COPY . .
+#   ├── dockerfile                          ← also copied by COPY . . (not needed, harmless)
+#   ├── obj/
+#   │   ├── (restore files from stage 1)
+#   │   └── Release/net10.0/
+#   │       ├── A.dll                       ← compiled here first by csc
+#   │       ├── A.pdb
+#   │       ├── apphost                     ← template for the native launcher
+#   │       ├── ref/A.dll                   ← reference assembly (public API only, used by projects referencing A)
+#   │       ├── refint/A.dll
+#   │       ├── A.AssemblyInfo.cs           ← generated: version / company attributes
+#   │       ├── A.GlobalUsings.g.cs         ← generated: implicit usings
+#   │       └── *.cache, *.txt, ...         ← incremental build info
+#   └── bin/
+#       └── Release/net10.0/                ← build output (what runs)
+#           ├── A.dll                       ← copied from obj/
+#           ├── A.pdb
+#           ├── A                           ← native launcher (Linux: no .exe)
+#           ├── A.deps.json
+#           └── A.runtimeconfig.json
+# =====================================================================
+FROM restore AS build
+COPY . .
+RUN dotnet build A.csproj -c Release --no-restore
+
+# =====================================================================
+# Stage 3: publish 
+# work image = build
+# publish
+# /src at the end of this stage: same as stage 2, plus obj/Release/net10.0/PublishOutputs.<hash>.txt (list of published files)
+# /app at the end of this stage:
+#   /app
+#   └── publish/                            ← copied from bin/Release/net10.0/
+#       ├── A.dll
+#       ├── A.pdb
+#       ├── A
+#       ├── A.deps.json
+#       └── A.runtimeconfig.json
+# =====================================================================
+FROM build AS publish
+RUN dotnet publish A.csproj -c Release -o /app/publish --no-build
+
+
+# =====================================================================
+# Stage 4: final 
+# work image = .net runtime (no compiler, no msbuild, no heavy tools)
+# copy content of publish
+# /src does not exist here: this stage starts from the runtime image, not from the previous stages.
+# /app at the end of this stage:
+#   /app
+#   ├── A.dll                               ← started by ENTRYPOINT ["dotnet", "A.dll"]
+#   ├── A.pdb
+#   ├── A
+#   ├── A.deps.json
+#   └── A.runtimeconfig.json
+# =====================================================================
+FROM mcr.microsoft.com/dotnet/runtime:10.0 AS final
+WORKDIR /app
+COPY --from=publish /app/publish .
+USER $APP_UID
+ENTRYPOINT ["dotnet", "A.dll"]

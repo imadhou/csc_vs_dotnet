@@ -1,0 +1,135 @@
+# =====================================================================
+# Stage 1: restore
+# work image = SDK image: Linux + dotnet CLI + MSBuild + compiler
+# copy files needed by the restore (.slnx + every .csproj it lists)
+# this stage reruns only if copied files are updated
+# /src at the end of this stage:
+#   /src
+#   ├── dotnet_build.slnx
+#   ├── A/
+#   │   ├── A.csproj
+#   │   └── obj/
+#   │       ├── A.csproj.nuget.dgspec.json  ← restore input: projects and frameworks to resolve
+#   │       ├── A.csproj.nuget.g.props      ← generated MSBuild imports from packages (before the project)
+#   │       ├── A.csproj.nuget.g.targets    ← generated MSBuild imports from packages (after the project)
+#   │       ├── project.assets.json         ← restore result: resolved dependencies, read by build
+#   │       └── project.nuget.cache         ← lets the next restore skip work if nothing changed
+#   ├── AB/
+#   │   ├── AB.csproj
+#   │   └── obj/                            ← same 5 files (project.assets.json lists B)
+#   └── B/
+#       ├── B.csproj
+#       └── obj/                            ← same 5 files
+# =====================================================================
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS restore
+WORKDIR /src
+COPY dotnet_build.slnx ./
+COPY A/A.csproj A/
+COPY B/B.csproj B/
+COPY AB/AB.csproj AB/
+# COPY global.json NuGet.config Directory.Build.props Directory.Packages.props ./
+RUN dotnet restore dotnet_build.slnx
+
+
+
+# =====================================================================
+# Stage 2: build
+# work image = restore
+# copy remaining files needed by the build (.cs, .cshtml, .resx .json ...etc)
+# build order comes from <ProjectReference>: B before AB (A is independent)
+# /src at the end of this stage:
+#   /src
+#   ├── dotnet_build.slnx
+#   ├── A/
+#   │   ├── A.csproj
+#   │   ├── Program.cs.cs                   ← copied by COPY . . (.dockerignore keeps bin/, obj/, dockerfiles out)
+#   │   ├── obj/
+#   │   │   ├── (restore files from stage 1)
+#   │   │   └── Release/net10.0/            ← A.dll compiled here first, apphost, ref/, generated .cs, *.cache
+#   │   └── bin/Release/net10.0/
+#   │       ├── A.dll
+#   │       ├── A.pdb
+#   │       ├── A                           ← native launcher (Linux: no .exe)
+#   │       ├── A.deps.json
+#   │       └── A.runtimeconfig.json
+#   ├── AB/
+#   │   ├── AB.csproj
+#   │   ├── AB.cs
+#   │   ├── obj/
+#   │   │   ├── (restore files from stage 1)
+#   │   │   └── Release/net10.0/            ← AB.dll compiled here first (with /r:B.dll), apphost, ref/, ...
+#   │   └── bin/Release/net10.0/
+#   │       ├── AB.dll
+#   │       ├── AB.pdb
+#   │       ├── AB
+#   │       ├── AB.deps.json                ← lists B as a dependency
+#   │       ├── AB.runtimeconfig.json
+#   │       ├── B.dll                       ← copied from B/bin, needed at run time
+#   │       └── B.pdb
+#   └── B/
+#       ├── B.csproj
+#       ├── B.cs
+#       ├── obj/
+#       │   ├── (restore files from stage 1)
+#       │   └── Release/net10.0/            ← B.dll compiled here first, ref/B.dll (what AB compiles against), ...
+#       └── bin/Release/net10.0/
+#           ├── B.dll
+#           ├── B.pdb
+#           └── B.deps.json                 ← library: no launcher, no runtimeconfig.json
+# =====================================================================
+FROM restore AS build
+COPY . .
+RUN dotnet build dotnet_build.slnx -c Release --no-restore
+
+# =====================================================================
+# Stage 3: publish
+# work image = build
+# publish each program into its own folder (B needs no publish of its own: AB's publish includes B.dll)
+# /src at the end of this stage: same as stage 2, plus PublishOutputs.<hash>.txt in A/obj and AB/obj
+# /app at the end of this stage:
+#   /app
+#   └── publish/
+#       ├── A/                              ← copied from A/bin/Release/net10.0/
+#       │   ├── A.dll
+#       │   ├── A.pdb
+#       │   ├── A
+#       │   ├── A.deps.json
+#       │   └── A.runtimeconfig.json
+#       └── AB/                             ← copied from AB/bin/Release/net10.0/
+#           ├── AB.dll
+#           ├── AB.pdb
+#           ├── AB
+#           ├── AB.deps.json
+#           ├── AB.runtimeconfig.json
+#           ├── B.dll
+#           └── B.pdb
+# =====================================================================
+FROM build AS publish
+RUN dotnet publish A/A.csproj -c Release -o /app/publish/A --no-build
+RUN dotnet publish AB/AB.csproj -c Release -o /app/publish/AB --no-build
+# Alternative (one command, all projects in one folder, prints warning NETSDK1194):
+# RUN dotnet publish dotnet_build.slnx -c Release -o /app/publish --no-build
+
+
+# =====================================================================
+# Stage 4: final
+# work image = .net runtime (no compiler, no msbuild, no heavy tools)
+# copy content of publish
+# APP picks the program to start (AB by default); override with docker run -e APP=A
+# /src does not exist here: this stage starts from the runtime image, not from the previous stages.
+# /app at the end of this stage:
+#   /app
+#   ├── A/
+#   │   ├── A.dll                           ← started when APP=A
+#   │   └── ... (A.pdb, A, A.deps.json, A.runtimeconfig.json)
+#   └── AB/
+#       ├── AB.dll                          ← started when APP=AB
+#       ├── B.dll                           ← loaded by AB.dll at run time
+#       └── ... (AB.pdb, AB, AB.deps.json, AB.runtimeconfig.json, B.pdb)
+# =====================================================================
+FROM mcr.microsoft.com/dotnet/runtime:10.0 AS final
+WORKDIR /app
+COPY --from=publish /app/publish .
+ENV APP=AB
+USER $APP_UID
+ENTRYPOINT ["sh", "-c", "exec dotnet \"$APP/$APP.dll\""]
