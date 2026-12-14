@@ -1,9 +1,0 @@
-# Keep build outputs, IDE files and Docker files out of the Docker build context.
-# Windows obj/ folders contain host paths that break restore inside the Linux container.
-**/bin/
-**/obj/
-**/.vs/
-**/*.user
-**/[Dd]ockerfile
-**/*.dockerignore
-**/.dockerignore

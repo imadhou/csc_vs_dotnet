@@ -1,9 +1,0 @@
-**/bin/
-**/obj/
-**/dockerfile
-**/*.dockerignore
-**/.dockerignore
-**/.vs/
-**/*.user
-A/
-*.slnx

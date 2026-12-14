@@ -1,0 +1,16 @@
+<Solution>
+  <Folder Name="/src/" />
+  <Folder Name="/src/Apis/">
+    <Project Path="src/Apis/Csnet.PrivateApi/Csnet.PrivateApi.csproj" />
+    <Project Path="src/Apis/Csnet.PublicApi/Csnet.PublicApi.csproj" />
+  </Folder>
+  <Folder Name="/src/Libs/">
+    <Project Path="src/Libs/Csnet.LibA/Csnet.LibA.csproj" />
+    <Project Path="src/Libs/Csnet.LibB/Csnet.LibB.csproj" />
+    <Project Path="src/Libs/Csnet.LibC/Csnet.LibC.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Csnet.Apis.Tests/Csnet.Apis.Tests.csproj" />
+    <Project Path="tests/Csnet.Libs.Tests/Csnet.Libs.Tests.csproj" />
+  </Folder>
+</Solution>
