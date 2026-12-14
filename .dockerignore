@@ -1,0 +1,34 @@
+# Applies when the build context is the repo root ("docker build ... .").
+# Everything listed here is never sent to the Docker daemon.
+
+# Build outputs from your machine: they would overwrite the obj/ created
+# by "dotnet restore" inside the image (and may be Windows-specific).
+**/bin/
+**/obj/
+
+# IDE / tooling
+.vs/
+.vscode/
+.idea/
+**/*.user
+
+# Git / CI
+.git/
+.github/
+
+# Not needed to build the APIs
+tests/
+deploy/
+**/Dockerfile*
+**/*.md
+
+# The APIs consume Csnet.Shared from the GitHub feed, not from source
+packages/
+
+# Secrets: must never reach an image
+.env
+.env.*
+**/secrets.json
+**/appsettings.*.local.json
+**/*.pfx
+**/*.p12

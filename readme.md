@@ -75,3 +75,7 @@ dotnet_cicd/
 
 ### Set up nuget publish
 [packages/Csnet.Shared/readme.md](packages/Csnet.Shared/readme.md)
+
+### SDocker file for Api
+[src/Apis/Csnet.PrivateApi/readme.md](src/Apis/Csnet.PrivateApi/readme.md)
+[src/Apis/Csnet.PublicApi/readme.md](src/Apis/Csnet.PublicApi/readme.md)
