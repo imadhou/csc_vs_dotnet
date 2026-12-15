@@ -1,0 +1,38 @@
+# CI entry point: triggers + order of the jobs.
+# The jobs themselves live in reusable workflows, and their commands in scripts/ci/
+# so the same pipeline runs locally:  bash scripts/ci/run-local.sh
+#
+#   ci.yml ──► test.yml    (build + test)        scripts/ci/test.sh
+#          └─► docker.yml  (images + smoke test)  scripts/ci/docker-build.sh, smoke-test.sh
+#              runs only if test.yml passed
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Least privilege for the built-in GITHUB_TOKEN. Called workflows get these
+# permissions (they can only lower them, never raise them).
+#   contents: read  -> checkout
+#   packages: read  -> restore Csnet.Shared from the GitHub NuGet feed
+permissions:
+  contents: read
+  packages: read
+
+# A new push on the same branch / PR cancels the run still in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test
+    uses: ./.github/workflows/test.yml
+
+  docker:
+    name: Docker
+    needs: test
+    uses: ./.github/workflows/docker.yml

@@ -33,6 +33,7 @@ msbuild.err
 msbuild.wrn
 [Tt]est[Rr]esult*/
 *.trx
+TestResults/
 *.coverage
 *.coveragexml
 coverage*.json

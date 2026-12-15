@@ -1,0 +1,7 @@
+# Shell scripts must keep LF line endings: bash fails on CRLF ("$'\r': command not found"),
+# on Linux runners and in Git Bash alike.
+*.sh text eol=lf
+
+# Secret files: the whole content is the config value. No line-ending conversion,
+# a "\r" would end up inside the value (e.g. an invalid HTTP header).
+deploy/dev-secrets/* -text

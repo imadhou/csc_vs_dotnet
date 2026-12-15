@@ -1,3 +1,4 @@
+using Csvars;
 using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace Csnet.Apis.Tests;
@@ -8,6 +9,7 @@ public class PrivateApiTests(WebApplicationFactory<Csnet.PrivateApi.Program> fac
     [Fact]
     public async Task GetRoot_ReturnsLibBMessage()
     {
+        new ProcessInspector().List();
         var client = factory.CreateClient();
 
         var result = await client.GetStringAsync("/");

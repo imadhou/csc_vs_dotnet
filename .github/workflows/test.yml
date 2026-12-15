@@ -1,0 +1,47 @@
+# Reusable workflow: restore, build and test Csnet.slnx on the runner.
+# No Docker needed: the API tests run in-process with WebApplicationFactory.
+# Called by ci.yml. Locally:  bash scripts/ci/test.sh
+
+name: Test
+
+on:
+  workflow_call:
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  # Read by NuGet.config (%GITHUB_USERNAME% / %GITHUB_TOKEN%) for the "github" source.
+  GITHUB_USERNAME: ${{ github.actor }}
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  test:
+    name: Build & test
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      # Re-use downloaded packages between runs; a csproj or NuGet.config change
+      # creates a new cache entry.
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'NuGet.config') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Build & test
+        run: bash scripts/ci/test.sh
+
+      # Keep the .trx files even when tests fail, to read them from the run page.
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: TestResults/
