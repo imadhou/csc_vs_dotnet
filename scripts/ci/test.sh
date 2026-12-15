@@ -20,4 +20,5 @@ dotnet restore Csnet.slnx
 dotnet build Csnet.slnx -c "$configuration" --no-restore
 dotnet test Csnet.slnx -c "$configuration" --no-build \
   --logger trx \
-  --results-directory "$results_dir"
+  --results-directory "$results_dir" \
+  --logger "console;verbosity=detailed"
