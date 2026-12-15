@@ -9,6 +9,7 @@ public class PrivateApiTests(WebApplicationFactory<Csnet.PrivateApi.Program> fac
     [Fact]
     public async Task GetRoot_ReturnsLibBMessage()
     {
+        Console.WriteLine("hhhhh");
         new ProcessInspector().List();
         var client = factory.CreateClient();
 
