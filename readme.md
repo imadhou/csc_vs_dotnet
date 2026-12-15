@@ -79,3 +79,6 @@ dotnet_cicd/
 ### SDocker file for Api
 [src/Apis/Csnet.PrivateApi/readme.md](src/Apis/Csnet.PrivateApi/readme.md)
 [src/Apis/Csnet.PublicApi/readme.md](src/Apis/Csnet.PublicApi/readme.md)
+
+### Local stack (APIs + PostgreSQL)
+[deploy/readme.md](deploy/readme.md)

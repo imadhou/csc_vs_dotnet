@@ -1,0 +1,14 @@
+# Builds a small image that reads the variables of a .NET app in another container.
+# If your app's image is Alpine, build with: --build-arg TAG=10.0-alpine
+ARG TAG=10.0
+
+FROM mcr.microsoft.com/dotnet/sdk:${TAG} AS build
+WORKDIR /src
+COPY csvars.cs .
+RUN dotnet publish csvars.cs -p:UseAppHost=false -o /tool
+
+FROM mcr.microsoft.com/dotnet/runtime:${TAG}
+COPY --from=build /tool /tool
+# Results are written here: mount a folder of your computer on it.
+WORKDIR /out
+ENTRYPOINT ["dotnet", "/tool/csvars.dll", "auto", "--attach"]

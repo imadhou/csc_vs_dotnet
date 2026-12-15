@@ -1,0 +1,79 @@
+# Local stack: both APIs + the database they use, each in its own container.
+#
+#   public-api  :8081 ─┬─► db   PostgreSQL   (ConnectionStrings__Default, env var)
+#   private-api :8082 ─┘
+#
+# Run from the repo root (GITHUB_USERNAME / GITHUB_TOKEN must be set, to restore Csnet.Shared):
+#   docker compose -f deploy/compose.yaml up -d --build --wait
+#   docker compose -f deploy/compose.yaml down
+#
+# Everything here is a local simulation: the password and the API key below are
+# throwaway values, valid only against these containers.
+
+name: csnet
+
+services:
+  # ---------------------------------------------------------------------------
+  # Database: a real PostgreSQL. No volume: data lives as long as the container,
+  # init.sql seeds it again on every fresh start.
+  # ---------------------------------------------------------------------------
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: csnet
+      POSTGRES_USER: csnet
+      POSTGRES_PASSWORD: csnet_local_password
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "5432:5432"          # to connect from the host (dotnet run, psql, an IDE)
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U csnet -d csnet"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  # ---------------------------------------------------------------------------
+  # Our APIs, built from their Dockerfiles. The 3 config sources:
+  #   1. appsettings.json            inside the image
+  #   2. ConnectionStrings__Default  env var below ("__" = ":")
+  #   3. ExternalApi__ApiKey         secret file -> /run/secrets/ExternalApi__ApiKey
+  # ---------------------------------------------------------------------------
+  public-api:
+    build:
+      context: ..
+      dockerfile: src/Apis/Csnet.PublicApi/Dockerfile
+      secrets: [GITHUB_USERNAME, GITHUB_TOKEN]
+    image: csnet-publicapi:local
+    ports:
+      - "8081:8080"
+    environment: &api-environment
+      ConnectionStrings__Default: Host=db;Port=5432;Database=csnet;Username=csnet;Password=csnet_local_password
+    secrets: &api-secrets
+      - source: external_api_key
+        target: ExternalApi__ApiKey
+    depends_on: &api-depends-on
+      db:
+        condition: service_healthy
+
+  private-api:
+    build:
+      context: ..
+      dockerfile: src/Apis/Csnet.PrivateApi/Dockerfile
+      secrets: [GITHUB_USERNAME, GITHUB_TOKEN]
+    image: csnet-privateapi:local
+    ports:
+      - "8082:8080"
+    environment: *api-environment
+    secrets: *api-secrets
+    depends_on: *api-depends-on
+
+secrets:
+  # Build-time only: read from your shell, passed to "dotnet restore" in the Dockerfile.
+  GITHUB_USERNAME:
+    environment: GITHUB_USERNAME
+  GITHUB_TOKEN:
+    environment: GITHUB_TOKEN
+  # Run-time: a throwaway API key, to show config source 3 (key-per-file).
+  external_api_key:
+    file: ./dev-secrets/ExternalApi__ApiKey
