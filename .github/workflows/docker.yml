@@ -1,0 +1,40 @@
+# Reusable workflow: build each API image and check that the container answers.
+# Nothing is pushed: images are built and thrown away with the runner.
+# Called by ci.yml, after the tests passed.
+# Locally:  bash scripts/ci/docker-build.sh <api>  then  bash scripts/ci/smoke-test.sh <image> <expected>
+
+name: Docker
+
+on:
+  workflow_call:
+
+env:
+  # Passed to "docker build" as BuildKit secrets, used only by "dotnet restore".
+  GITHUB_USERNAME: ${{ github.actor }}
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  docker:
+    name: ${{ matrix.api }}
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false        # one API failing does not cancel the other
+      matrix:
+        # Same list as scripts/ci/run-local.sh.
+        include:
+          - api: Csnet.PublicApi
+            image: csnet.publicapi:ci
+            expected: Hello World from LibC
+          - api: Csnet.PrivateApi
+            image: csnet.privateapi:ci
+            expected: Hello World from LibB
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build image
+        run: bash scripts/ci/docker-build.sh "${{ matrix.api }}" "${{ matrix.image }}"
+
+      - name: Smoke test
+        run: bash scripts/ci/smoke-test.sh "${{ matrix.image }}" "${{ matrix.expected }}"
