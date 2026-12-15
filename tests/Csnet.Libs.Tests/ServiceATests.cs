@@ -5,18 +5,10 @@ namespace Csnet.Libs.Tests;
 public class ServiceATests
 {
     [Fact]
-    public void Hello_ReturnsLibAMessage()
+    public void Hello_CallsShared()
     {
         var result = new ServiceA().Hello();
 
-        Assert.Equal("Hello World from LibA", result);
-    }
-
-    [Fact]
-    public void HelloFromShared_ReturnsSharedPackageMessage()
-    {
-        var result = new ServiceA().HelloFromShared();
-
-        Assert.Equal("Hello World from Csnet.Shared", result);
+        Assert.Equal("Hello World from LibA -> Hello World from Csnet.Shared", result);
     }
 }

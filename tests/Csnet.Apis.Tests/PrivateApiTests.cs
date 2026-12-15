@@ -6,11 +6,11 @@ public class PrivateApiTests(WebApplicationFactory<Csnet.PrivateApi.Program> fac
     : IClassFixture<WebApplicationFactory<Csnet.PrivateApi.Program>>
 {
     [Fact]
-    public async Task GetInternalHello_ReturnsLibBMessage()
+    public async Task GetRoot_ReturnsLibBMessage()
     {
         var client = factory.CreateClient();
 
-        var result = await client.GetStringAsync("/internal/hello");
+        var result = await client.GetStringAsync("/");
 
         Assert.StartsWith("Hello World from LibB", result);
     }

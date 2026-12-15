@@ -6,11 +6,11 @@ public class PublicApiTests(WebApplicationFactory<Csnet.PublicApi.Program> facto
     : IClassFixture<WebApplicationFactory<Csnet.PublicApi.Program>>
 {
     [Fact]
-    public async Task GetHello_ReturnsLibCMessage()
+    public async Task GetRoot_ReturnsLibCMessage()
     {
         var client = factory.CreateClient();
 
-        var result = await client.GetStringAsync("/hello");
+        var result = await client.GetStringAsync("/");
 
         Assert.StartsWith("Hello World from LibC", result);
     }

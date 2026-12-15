@@ -9,8 +9,7 @@
     <Version>1.0.1</Version>
     <Authors>imadhou</Authors>
     <Description>.net ci/cd demo</Description>
-    <RepositoryUrl>https://github.com/imadhou/dotn
-et_cicd</RepositoryUrl>
+    <RepositoryUrl>https://github.com/imadhou/dotnet_cicd</RepositoryUrl>
     <PackageReadmeFile>readme.md</PackageReadmeFile>
   </PropertyGroup>
 
