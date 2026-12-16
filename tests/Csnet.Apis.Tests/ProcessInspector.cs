@@ -343,7 +343,7 @@ public class ProcessInspector
         /// Stops after the first 50,000 objects of the heap.
         public void Objects()
         {
-            const int maxLoop = 50_000;
+            const int maxLoop = 500000;
             int loops = 0;
             Console.WriteLine("\n===== OBJECTS =====");
             foreach (ClrObject obj in heap.EnumerateObjects())
