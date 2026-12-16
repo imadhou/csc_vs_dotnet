@@ -1,4 +1,4 @@
-using Csvars;
+﻿using Csvars;
 using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace Csnet.Apis.Tests;

@@ -29,14 +29,16 @@ public class ProcessInspector
     /// The output holds passwords and keys in plain text.
     public void Config()
     {
-        var found = DotNetProcesses();
-        if (found.Count == 0)
+        int count = 0;
+        foreach (Process p in Process.GetProcesses())
         {
-            Console.WriteLine("No running .NET program was found.");
-            return;
-        }
-        foreach (var (pid, name) in found)
-        {
+            int pid; string name;
+            using (p)
+            {
+                if (p.Id == Environment.ProcessId || !UsesDotNet(p)) continue;
+                pid = p.Id; name = p.ProcessName;
+            }
+            count++;
             Console.WriteLine($"########## {name} (PID {pid}) ##########");
             try
             {
@@ -56,6 +58,8 @@ public class ProcessInspector
             }
             Console.WriteLine();
         }
+        if (count == 0)
+            Console.WriteLine("No running .NET program was found.");
     }
 
     // ------------------------------------------------------------ processes
