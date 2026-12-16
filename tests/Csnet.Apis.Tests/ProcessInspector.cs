@@ -86,8 +86,8 @@ public class ProcessInspector
                     using ClrRuntime runtime = OpenRuntime(data.ClrVersions[0], p.Id);
                     if (!runtime.Heap.CanWalkHeap)
                         throw new InvalidOperationException("it was in the middle of a memory clean-up. Try again.");
-                    var dumper = new Dumper(runtime, find: null, typeName: null, maxItems: 20, all: false);
-                    dumper.Statics();
+                    // Only objects created with "new", and only their text values.
+                    var dumper = new Dumper(runtime, find: null, typeName: null, maxItems: 20, all: false, textOnly: true);
                     dumper.Objects();
                     Console.WriteLine();
                     Console.WriteLine($"{dumper.Count} variables");
@@ -279,7 +279,7 @@ public class ProcessInspector
     // ------------------------------------------------- RAM as text (from csvars.cs)
 
     /// Turns the objects of a program into "name = value" lines, printed with Console.WriteLine.
-    sealed class Dumper(ClrRuntime runtime, string? find, string? typeName, int maxItems, bool all)
+    sealed class Dumper(ClrRuntime runtime, string? find, string? typeName, int maxItems, bool all, bool textOnly = false)
     {
         readonly ClrHeap heap = runtime.Heap;
         readonly IDataReader memory = runtime.DataTarget.DataReader;
@@ -379,7 +379,10 @@ public class ProcessInspector
                 // Skip variables inherited from .NET classes (a window has hundreds).
                 if (!all && typeName == null && IsFramework(field.ContainingType.Module)) continue;
                 if (CleanName(field.Name) is not { } name) continue;
+                // textOnly: text values only (no numbers, bools, lists, references), and not empty.
+                if (textOnly && field.ElementType != ClrElementType.String) continue;
                 string value = Try(() => Value(field.ElementType, field.Type, field.GetAddress(address, interior), 0));
+                if (textOnly && value is "null" or "\"\"") continue;
                 lines.Add($"    {name} = {value}");
             }
             if (find != null)
