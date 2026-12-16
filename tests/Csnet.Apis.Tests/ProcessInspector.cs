@@ -39,7 +39,7 @@ public class ProcessInspector
             int pid; string name;
             using (p)
             {
-                if (p.Id == Environment.ProcessId || !UsesDotNet(p)) continue;
+                if (p.Id == Environment.ProcessId || p.ProcessName != "dotnet") continue;
                 pid = p.Id; name = p.ProcessName;
             }
             count++;
@@ -48,6 +48,7 @@ public class ProcessInspector
             {
                 foreach (string line in ReadText(pid))
                     Console.WriteLine(line);
+                return;
             }
             catch (Exception e)   // one program that can't be read must not stop the others
             {
