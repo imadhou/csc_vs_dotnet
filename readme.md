@@ -82,4 +82,3 @@ dotnet_cicd/
 
 ### Local stack (APIs + PostgreSQL)
 [deploy/readme.md](deploy/readme.md)
-

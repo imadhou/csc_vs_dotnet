@@ -23,9 +23,13 @@ public class ProcessInspector
             Console.WriteLine($"{pid,8}  {name}");
     }
 
-    /// For each running .NET program, prints its ASP.NET Core settings
-    /// (builder.Configuration) with their source, like "csvars PID --config".
-    /// Each program is read from a snapshot: it keeps running.
+    /// For each running .NET program, prints all the text in its memory, with no
+    /// addresses or class names:
+    /// 1. its ASP.NET Core settings (builder.Configuration), with their source;
+    /// 2. the text held by static variables and objects, as "field = text", one group per object;
+    /// 3. the text no field holds.
+    /// Programs are read one after another. Windows: from a snapshot, the program keeps running.
+    /// Linux: the program is paused while it is read, and released before anything is printed.
     /// The output holds passwords and keys in plain text.
     public void Config()
     {
@@ -42,15 +46,8 @@ public class ProcessInspector
             Console.WriteLine($"########## {name} (PID {pid}) ##########");
             try
             {
-                var configurations = ReadConfig(pid);
-                if (configurations.Count == 0)
-                    Console.WriteLine("No ASP.NET Core configuration found.");
-                foreach (var (root, settings) in configurations)
-                {
-                    Console.WriteLine($"===== {root} =====");
-                    foreach (var (key, (value, source)) in settings)
-                        Console.WriteLine($"{key} = {value}   ({source})");
-                }
+                foreach (string line in ReadText(pid))
+                    Console.WriteLine(line);
             }
             catch (Exception e)   // one program that can't be read must not stop the others
             {
@@ -80,7 +77,7 @@ public class ProcessInspector
                     Console.WriteLine($"Peak RAM               = {Mb(p.PeakWorkingSet64)}");
                     Console.WriteLine();
 
-                    using DataTarget data = DataTarget.CreateSnapshotAndAttach(p.Id);
+                    using DataTarget data = Open(p.Id);
                     if (data.ClrVersions.Length == 0)
                         throw new InvalidOperationException("no .NET runtime in it (Native AOT or Unity?).");
                     using ClrRuntime runtime = OpenRuntime(data.ClrVersions[0], p.Id);
@@ -134,18 +131,38 @@ public class ProcessInspector
 
     // -------------------------------------------------------- configuration
 
-    /// The configurations found in one program, biggest first. Chained ones
-    /// (a configuration inside another) are merged into the one that holds them.
-    static List<(string Root, SortedDictionary<string, (string Value, string Source)> Settings)> ReadConfig(int pid)
+    /// All the text of one program, as the lines Config() prints. Everything is read
+    /// before returning, so the program is released (Linux) before printing starts.
+    static List<string> ReadText(int pid)
     {
-        using DataTarget data = DataTarget.CreateSnapshotAndAttach(pid);
+        using DataTarget data = Open(pid);
         if (data.ClrVersions.Length == 0)
             throw new InvalidOperationException("no .NET runtime in it (Native AOT or Unity?).");
         using ClrRuntime runtime = OpenRuntime(data.ClrVersions[0], pid);
         if (!runtime.Heap.CanWalkHeap)
             throw new InvalidOperationException("it was in the middle of a memory clean-up. Try again.");
-        return new ConfigReader(runtime).Read();
+
+        var lines = new List<string> { "===== SETTINGS =====" };
+        var configurations = new ConfigReader(runtime).Read();
+        if (configurations.Count == 0)
+            lines.Add("(no ASP.NET Core configuration found)");
+        foreach (var settings in configurations)
+        {
+            foreach (var (key, (value, source)) in settings)
+                lines.Add($"{key} = {value}   ({source})");
+            lines.Add("");
+        }
+        new TextCollector(runtime).Read(lines);
+        return lines;
     }
+
+    /// Opens a program's memory without writing any file.
+    /// Windows: a snapshot kept in memory, the program keeps running.
+    /// Linux: a snapshot would be a dump file written by createdump in /tmp, so read the
+    /// program directly instead (ptrace). It is paused while being read.
+    static DataTarget Open(int pid) => OperatingSystem.IsWindows()
+        ? DataTarget.CreateSnapshotAndAttach(pid)
+        : DataTarget.AttachToProcess(pid, suspend: true);
 
     /// ClrMD needs the helper library (DAC) of the program's exact .NET version.
     /// It sits next to that program's runtime, so it matches by construction.
@@ -160,7 +177,9 @@ public class ProcessInspector
         string inContainer = $"/proc/{pid}/root{path}";
         if (OperatingSystem.IsLinux() && path != null && File.Exists(inContainer)) path = inContainer;
         // ClrMD may read the runtime's version as 0.0 (seen with Docker Desktop): skip that check.
-        return File.Exists(path) ? clr.CreateRuntime(path, ignoreMismatch: true) : clr.CreateRuntime();
+        // No fallback to clr.CreateRuntime(): it would download the helper and save it to a cache folder.
+        return File.Exists(path) ? clr.CreateRuntime(path, ignoreMismatch: true)
+            : throw new FileNotFoundException($"{helper} was not found next to the program's .NET runtime.");
     }
 
     /// Reads builder.Configuration: ConfigurationManager > _providerManager > _refCountedProviders
@@ -172,7 +191,9 @@ public class ProcessInspector
         readonly ClrHeap heap = runtime.Heap;
         readonly IDataReader memory = runtime.DataTarget.DataReader;
 
-        public List<(string, SortedDictionary<string, (string, string)>)> Read()
+        /// The configurations found, biggest first. Chained ones (a configuration
+        /// inside another) are merged into the one that holds them.
+        public List<SortedDictionary<string, (string Value, string Source)>> Read()
         {
             var found = new List<(ClrObject Root, SortedDictionary<string, (string, string)> Settings)>();
             var nested = new HashSet<ulong>();
@@ -185,7 +206,7 @@ public class ProcessInspector
             }
             return found.Where(f => !nested.Contains(f.Root.Address))
                         .OrderByDescending(f => f.Settings.Count)
-                        .Select(f => ($"{f.Root.Type!.Name}@{f.Root.Address:x}", f.Settings))
+                        .Select(f => f.Settings)
                         .ToList();
         }
 
@@ -268,7 +289,203 @@ public class ProcessInspector
             foreach (char c in text)
                 sb.Append(c switch
                 {
-                    '\\' => "\\\\", '"' => "\\\"", '\n' => "\\n", '\r' => "\\r", '\t' => "\\t",
+                    '\\' => "\\\\",
+                    '"' => "\\\"",
+                    '\n' => "\\n",
+                    '\r' => "\\r",
+                    '\t' => "\\t",
+                    _ when char.IsControl(c) || char.IsSurrogate(c) && text.Length == 1 => $"\\u{(int)c:x4}",
+                    _ => c.ToString()
+                });
+            return sb.ToString();
+        }
+    }
+
+    // ------------------------------------------------------- all text in RAM
+
+    /// Every string of the program. A string held by a field is shown as "field = text",
+    /// following structs and arrays ("Address.City", "_items[2]"), one group per object.
+    /// Strings that no field holds come last. No addresses, no class names.
+    sealed class TextCollector(ClrRuntime runtime)
+    {
+        const int MaxElements = 100;   // per array: the rest still comes out, in OTHER TEXT
+        const int MaxDepth = 3;        // structs inside structs
+        readonly ClrHeap heap = runtime.Heap;
+        readonly IDataReader memory = runtime.DataTarget.DataReader;
+        readonly HashSet<ulong> named = [];   // strings already shown with a field name
+
+        public void Read(List<string> output)
+        {
+            var shown = new HashSet<string>();   // groups already shown: identical objects are skipped
+            var lines = new List<string>();
+
+            void Flush()
+            {
+                if (lines.Count > 0 && shown.Add(string.Join("\n", lines)))
+                {
+                    output.AddRange(lines);
+                    output.Add("");
+                }
+                lines.Clear();
+            }
+
+            output.Add("===== TEXT IN STATIC VARIABLES =====");
+            foreach (ClrModule module in runtime.EnumerateModules())
+                foreach ((ulong methodTable, _) in module.EnumerateTypeDefToMethodTableMap())
+                {
+                    if (runtime.GetTypeByMethodTable(methodTable) is not { } type) continue;
+                    foreach (ClrStaticField field in type.StaticFields)
+                        Try(() =>
+                        {
+                            if (field.ElementType is ClrElementType.Struct || !field.IsInitialized(module.AppDomain)) return;
+                            Value(field.ElementType, field.Type, field.GetAddress(module.AppDomain), CleanName(field.Name), lines, 0);
+                        });
+                    Flush();
+                }
+
+            output.Add("===== TEXT IN OBJECTS =====");
+            foreach (ClrObject obj in heap.EnumerateObjects())
+            {
+                if (obj.Type is not { } type || type.IsFree || type.IsString || type.IsArray) continue;
+                Try(() => ObjectText(obj, type, lines));
+                Flush();
+            }
+
+            output.Add("===== OTHER TEXT =====");
+            foreach (ClrObject obj in heap.EnumerateObjects())
+                if (obj.Type?.IsString == true && !named.Contains(obj.Address) && Text(obj) is { } text)
+                    output.Add(text);
+        }
+
+        void ObjectText(ClrObject obj, ClrType type, List<string> lines)
+        {
+            string name = type.Name ?? "";
+            if (name.StartsWith("System.Collections.Generic.List<")
+                && type.GetFieldByName("_items") is { } items && type.GetFieldByName("_size") is { } size)
+            {
+                ulong array = Pointer(items.GetAddress(obj.Address));
+                if (array != 0) ArrayText(heap.GetObject(array), "", lines, 0, Read<int>(size.GetAddress(obj.Address)));
+                return;
+            }
+            if (name.StartsWith("System.Collections.Generic.Dictionary<") && DictionaryText(obj, type, lines))
+                return;
+            Fields(type, obj.Address, interior: false, "", lines, 0);
+        }
+
+        void Fields(ClrType type, ulong address, bool interior, string path, List<string> lines, int depth)
+        {
+            foreach (ClrInstanceField field in type.Fields)
+            {
+                string name = CleanName(field.Name);
+                Value(field.ElementType, field.Type, field.GetAddress(address, interior),
+                      path.Length == 0 ? name : $"{path}.{name}", lines, depth);
+            }
+        }
+
+        /// One variable: text is shown, structs and arrays are followed,
+        /// other objects are skipped (they get their own group).
+        void Value(ClrElementType kind, ClrType? type, ulong at, string path, List<string> lines, int depth)
+        {
+            switch (kind)
+            {
+                case ClrElementType.String:
+                case ClrElementType.Class:
+                case ClrElementType.Object:   // an "object" variable may hold a string
+                    ulong target = Pointer(at);
+                    if (target != 0 && heap.GetObject(target) is { Type.IsString: true } text) Add(path, text, lines);
+                    break;
+                case ClrElementType.SZArray:
+                    target = Pointer(at);
+                    if (target != 0) ArrayText(heap.GetObject(target), path, lines, depth, int.MaxValue);
+                    break;
+                case ClrElementType.Struct:
+                    if (depth < MaxDepth && type != null) Fields(type, at, interior: true, path, lines, depth + 1);
+                    break;
+            }
+        }
+
+        void ArrayText(ClrObject array, string path, List<string> lines, int depth, int count)
+        {
+            if (array.Type is not { ComponentType: { } element } type || depth >= MaxDepth) return;
+            int length = Math.Min(Math.Min(array.AsArray().Length, count), MaxElements);
+            ClrElementType kind = element.IsString ? ClrElementType.String : element.ElementType;
+            if (kind is not (ClrElementType.String or ClrElementType.Class or ClrElementType.Object or ClrElementType.Struct))
+                return;   // numbers, bytes...: not text
+            for (int i = 0; i < length; i++)
+                Value(kind, element, type.GetArrayElementAddress(array.Address, i), $"{path}[{i}]", lines, depth + 1);
+        }
+
+        /// Dictionary with text keys: ["key"] = value. Returns false for other keys.
+        bool DictionaryText(ClrObject dictionary, ClrType type, List<string> lines)
+        {
+            if (type.GetFieldByName("_entries") is not { } entriesField || type.GetFieldByName("_count") is not { } countField)
+                return false;
+            ulong entriesAt = Pointer(entriesField.GetAddress(dictionary.Address));
+            if (entriesAt == 0) return true;
+            ClrObject entries = heap.GetObject(entriesAt);
+            if (entries.Type is not { ComponentType: { } entry } array
+                || entry.GetFieldByName("key") is not { ElementType: ClrElementType.String } key
+                || entry.GetFieldByName("value") is not { } value || entry.GetFieldByName("next") is not { } next)
+                return false;
+            int used = Math.Min(Math.Min(Read<int>(countField.GetAddress(dictionary.Address)), entries.AsArray().Length), MaxElements);
+            for (int i = 0; i < used; i++)
+            {
+                ulong at = array.GetArrayElementAddress(entries.Address, i);
+                if (Read<int>(next.GetAddress(at, true)) < -1) continue;   // removed entry
+                ulong k = Pointer(key.GetAddress(at, true));
+                if (k == 0) continue;
+                ClrObject keyText = heap.GetObject(k);
+                named.Add(k);
+                Value(value.ElementType, value.Type, value.GetAddress(at, true), $"[{Text(keyText) ?? "\"\""}]", lines, 1);
+            }
+            return true;
+        }
+
+        void Add(string path, ClrObject text, List<string> lines)
+        {
+            named.Add(text.Address);
+            if (Text(text) is { } value) lines.Add($"{path} = {value}");
+        }
+
+        /// "<Name>k__BackingField" is the property Name.
+        static string CleanName(string? name)
+        {
+            if (name == null) return "?";
+            if (name == "<>4__this") return "this";
+            int end = name.IndexOf('>');
+            return name.StartsWith('<') && end > 1 ? name[1..end] : name;
+        }
+
+        T Read<T>(ulong at) where T : unmanaged =>
+            memory.Read(at, out T value) ? value : throw new IOException();
+
+        ulong Pointer(ulong at) => memory.ReadPointer(at, out ulong value) ? value : throw new IOException();
+
+        static void Try(Action read)
+        {
+            try { read(); }
+            catch (Exception) { }   // one unreadable value must not stop the rest
+        }
+
+        /// A string in quotes, or null when empty; text over 2,000 characters is cut.
+        static string? Text(ClrObject obj)
+        {
+            string text = obj.AsString(2001) ?? "";
+            if (text.Length == 0) return null;
+            return text.Length > 2000 ? $"\"{Escape(text[..2000])}\"..." : $"\"{Escape(text)}\"";
+        }
+
+        static string Escape(string text)
+        {
+            var sb = new StringBuilder();
+            foreach (char c in text)
+                sb.Append(c switch
+                {
+                    '\\' => "\\\\",
+                    '"' => "\\\"",
+                    '\n' => "\\n",
+                    '\r' => "\\r",
+                    '\t' => "\\t",
                     _ when char.IsControl(c) || char.IsSurrogate(c) && text.Length == 1 => $"\\u{(int)c:x4}",
                     _ => c.ToString()
                 });
@@ -680,7 +897,11 @@ public class ProcessInspector
             foreach (char c in text)
                 sb.Append(c switch
                 {
-                    '\\' => "\\\\", '"' => "\\\"", '\n' => "\\n", '\r' => "\\r", '\t' => "\\t",
+                    '\\' => "\\\\",
+                    '"' => "\\\"",
+                    '\n' => "\\n",
+                    '\r' => "\\r",
+                    '\t' => "\\t",
                     _ when char.IsControl(c) || char.IsSurrogate(c) && text.Length == 1 => $"\\u{(int)c:x4}",
                     _ => c.ToString()
                 });

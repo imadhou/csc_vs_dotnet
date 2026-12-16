@@ -15,3 +15,4 @@ public class PublicApiTests(WebApplicationFactory<Csnet.PublicApi.Program> facto
         Assert.StartsWith("Hello World from LibC", result);
     }
 }
+
